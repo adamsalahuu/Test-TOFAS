@@ -105,6 +105,14 @@ h1 span{background:linear-gradient(90deg,#9db4ff,#4fd1c5 60%,#f6ad55);-webkit-ba
   display:grid;place-items:center;cursor:pointer;font-family:inherit;
 }
 .topinfo{flex:1;min-width:0}
+.exam-timer{flex:none;padding:8px 12px;border-radius:12px;background:rgba(124,156,255,.13);border:1px solid rgba(124,156,255,.35);font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.5px;color:#cbd8ff}
+.exam-timer.warning{color:#ffb3b6;border-color:rgba(240,85,91,.6);background:var(--badbg)}
+.question-nav{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:14px}
+.question-nav .nextbtn{margin:0;display:block}
+.question-nav .allbtn{grid-column:1/-1}
+.question-nav .nav-back{margin:0;padding:14px}
+.opt.selected{border-color:#9db4ff;background:rgba(124,156,255,.18);box-shadow:0 0 0 1px rgba(124,156,255,.25) inset}
+.opt.selected .key{background:#9db4ff;color:#0b1020}
 .toptest{font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#8b97bb;font-weight:700}
 .topcount{font-size:13px;color:var(--muted)}
 .bar{height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden;margin:10px 0 16px}
@@ -250,11 +258,12 @@ pre.outbox{
   <!-- ============ QUIZ ============ -->
   <section id="quiz" class="hidden">
     <div class="topbar">
-      <button class="iconbtn" id="backBtn" aria-label="Back">&#8592;</button>
+      <button class="iconbtn" id="backBtn" aria-label="Previous question" title="Previous question">&#8592;</button>
       <div class="topinfo">
         <div class="toptest" id="toptest">Test 1</div>
         <div class="topcount" id="topcount">1 of 20</div>
       </div>
+      <div class="exam-timer" id="examTimer" aria-live="off">40:00</div>
     </div>
     <div class="bar"><i id="barfill"></i></div>
 
@@ -271,7 +280,11 @@ pre.outbox{
       </div>
       <div class="opts" id="opts"></div>
       <div class="feedback" id="feedback"></div>
-      <button class="nextbtn" id="nextBtn">Next question &rarr;</button>
+      <div class="question-nav">
+        <button class="ghost nav-back" id="prevQuestionBtn" type="button">← Back</button>
+        <button class="nextbtn show" id="nextBtn" type="button">Next →</button>
+        <button class="allbtn hidden" id="submitExamBtn" type="button">Submit exam</button>
+      </div>
     </div>
   </section>
 
@@ -315,6 +328,8 @@ const RESULTS_ENDPOINT = 'https://script.google.com/macros/s/AKfycbz6Rc3UZndxcL5
 let studentName = '';
 let attemptStartedAt = null;
 let answersLog = [];
+let selectedAnswers = [];
+let examFinished = false;
 let resultSubmissionStarted = false;
 
 const PALETTE = ['#7c9cff','#4fd1c5','#f6ad55','#f687b3','#9f7aea','#68d391','#63b3ed','#f6e05e'];
@@ -329,6 +344,7 @@ let score = 0;
 let answered = false;
 let misses = [];
 let timer = null;
+let timeRemaining = 40 * 60;
 let label = '';
 let lastMode = null;
 
@@ -368,37 +384,53 @@ function start(mode){
     t.questions.forEach(q => queue.push({test: t.name, q}));
   }
   lastMode = mode;
-  idx = 0; score = 0; misses = []; answersLog = []; resultSubmissionStarted = false;
+  idx = 0; score = 0; misses = []; answersLog = []; selectedAnswers = [];
+  resultSubmissionStarted = false; examFinished = false;
   attemptStartedAt = new Date().toISOString();
+  timeRemaining = 40 * 60;
   homeEl.classList.add('hidden'); resEl.classList.add('hidden');
   quizEl.classList.remove('hidden');
+  updateTimerDisplay();
+  clearInterval(timer);
+  timer = setInterval(tickTimer, 1000);
   render();
   window.scrollTo(0,0);
 }
 
+function tickTimer(){
+  if (examFinished) return;
+  timeRemaining = Math.max(0, timeRemaining - 1);
+  updateTimerDisplay();
+  if (timeRemaining <= 0) finishExam(true);
+}
+
+function updateTimerDisplay(){
+  const el = $('#examTimer');
+  if (!el) return;
+  const mins = Math.floor(timeRemaining / 60);
+  const secs = timeRemaining % 60;
+  el.textContent = String(mins).padStart(2,'0') + ':' + String(secs).padStart(2,'0');
+  el.classList.toggle('warning', timeRemaining <= 5 * 60);
+}
+
 function render(){
-  answered = false;
   const item = queue[idx];
   const q = item.q;
   const accent = PALETTE[idx % PALETTE.length];
   const card = $('#qcard');
   card.style.setProperty('--accent', accent);
   card.style.borderTopColor = accent;
-
   $('#qnum').textContent = 'Q' + (idx + 1);
   $('#qtag').textContent = label === 'All tests' ? item.test : label;
-  $('#topcount').textContent = (idx + 1) + ' of ' + queue.length + '   ·   Score ' + score;
+  $('#topcount').textContent = (idx + 1) + ' of ' + queue.length;
   $('#toptest').textContent = label;
-  const bar = $('#barfill');
-  bar.style.width = ((idx) / queue.length * 100) + '%';
-  bar.style.background = 'linear-gradient(90deg,' + accent + ',#4fd1c5)';
-
+  $('#barfill').style.width = ((idx + 1) / queue.length * 100) + '%';
+  $('#barfill').style.background = 'linear-gradient(90deg,' + accent + ',#4fd1c5)';
   $('#qtext').textContent = q.q;
 
   const codeEl = $('#qcode');
   if (q.code){ codeEl.textContent = q.code; codeEl.classList.remove('hidden'); }
   else { codeEl.classList.add('hidden'); codeEl.textContent = ''; }
-
   const outWrap = $('#qoutwrap');
   if (q.out){ $('#qout').textContent = q.out; outWrap.classList.remove('hidden'); }
   else { outWrap.classList.add('hidden'); }
@@ -407,78 +439,82 @@ function render(){
   opts.innerHTML = '';
   q.opts.forEach((o, i) => {
     const b = document.createElement('button');
-    b.className = 'opt';
+    b.className = 'opt' + (selectedAnswers[idx] === i ? ' selected' : '');
     b.type = 'button';
-    const key = document.createElement('span');
-    key.className = 'key';
+    const key = document.createElement('span'); key.className = 'key';
     key.textContent = LETTERS[i] || String(i + 1);
-    const tx = document.createElement('span');
-    tx.className = 'otext';
-    if (o.c){
-      const pre = document.createElement('pre');
-      pre.className = 'ocode';
-      pre.textContent = o.t;
-      tx.appendChild(pre);
-    } else {
-      tx.textContent = o.t;
-    }
+    const tx = document.createElement('span'); tx.className = 'otext';
+    if (o.c){ const pre = document.createElement('pre'); pre.className = 'ocode'; pre.textContent = o.t; tx.appendChild(pre); }
+    else tx.textContent = o.t;
     b.append(key, tx);
-    b.addEventListener('click', () => choose(i, b));
+    b.addEventListener('click', () => choose(i));
     opts.appendChild(b);
   });
 
-  const fb = $('#feedback');
-  fb.className = 'feedback';
-  fb.innerHTML = '';
-  $('#nextBtn').classList.remove('show');
-  $('#nextBtn').textContent = (idx === queue.length - 1) ? 'See results →' : 'Next question →';
+  $('#feedback').className = 'feedback';
+  $('#feedback').textContent = '';
+  $('#prevQuestionBtn').disabled = idx === 0;
+  $('#prevQuestionBtn').style.opacity = idx === 0 ? '.45' : '1';
+  $('#nextBtn').classList.toggle('hidden', idx === queue.length - 1);
+  $('#submitExamBtn').classList.toggle('hidden', idx !== queue.length - 1);
   window.scrollTo({top: 0, behavior: 'instant'});
 }
 
-function choose(i, btn){
-  if (answered) return;
-  answered = true;
-  const q = queue[idx].q;
-  answersLog.push({
-    questionNumber: idx + 1, test: queue[idx].test, question: q.q, code: q.code || '', output: q.out || '',
-    selectedOptionIndex: i, selectedAnswer: optText(q.opts[i]), correctOptionIndex: q.a,
-    correctAnswer: optText(q.opts[q.a]), isCorrect: i === q.a
-  });
-  const buttons = Array.from($('#opts').children);
-  buttons.forEach((b, j) => {
-    b.disabled = true;
-    if (j === q.a) b.classList.add('correct');
-    else if (j === i) b.classList.add('wrong');
-    else b.classList.add('dim');
-  });
-
-  const fb = $('#feedback');
-  if (i === q.a){
-    score++;
-    fb.className = 'feedback show good';
-    fb.innerHTML = '<span>✓ Correct</span>';
-  } else {
-    misses.push({test: queue[idx].test, n: idx + 1, q: q, picked: i});
-    fb.className = 'feedback show bad';
-    fb.innerHTML = '<span>✕ Not quite<small>The correct answer is highlighted in green.</small></span>';
-  }
-  $('#topcount').textContent = (idx + 1) + ' of ' + queue.length + '   ·   Score ' + score;
-  const nb = $('#nextBtn');
-  nb.classList.add('show');
-  nb.onclick = next;
-  clearTimeout(timer);
-  timer = setTimeout(next, 2600);
+function choose(i){
+  if (examFinished) return;
+  selectedAnswers[idx] = i;
+  Array.from($('#opts').children).forEach((b, j) => b.classList.toggle('selected', j === i));
 }
 
 function next(){
-  clearTimeout(timer);
-  if (idx >= queue.length - 1){ showResult(); return; }
+  if (idx >= queue.length - 1) return;
   idx++;
   render();
 }
 
+function previous(){
+  if (idx <= 0) return;
+  idx--;
+  render();
+}
+
+function finishExam(autoSubmitted=false){
+  if (examFinished) return;
+  examFinished = true;
+  clearInterval(timer);
+  score = 0; misses = []; answersLog = [];
+  queue.forEach((item, questionIndex) => {
+    const q = item.q;
+    const picked = selectedAnswers[questionIndex];
+    const isAnswered = Number.isInteger(picked);
+    const isCorrect = isAnswered && picked === q.a;
+    if (isCorrect) score++;
+    const record = {
+      questionNumber: questionIndex + 1, test: item.test, question: q.q,
+      code: q.code || '', output: q.out || '',
+      selectedOptionIndex: isAnswered ? picked : null,
+      selectedAnswer: isAnswered ? optText(q.opts[picked]) : 'Not answered',
+      correctOptionIndex: q.a, correctAnswer: optText(q.opts[q.a]),
+      isCorrect, explanation: isAnswered && !isCorrect ? buildWrongNote(q, picked) : ''
+    };
+    answersLog.push(record);
+    if (isAnswered && !isCorrect) misses.push({test:item.test,n:questionIndex+1,q,picked,note:record.explanation});
+  });
+  showResult(autoSubmitted);
+}
+
+function buildWrongNote(q, picked){
+  const chosen = optText(q.opts[picked]);
+  const correct = optText(q.opts[q.a]);
+  // Keep the explanation hidden until submission; compare the student's choice with the key.
+  if (q.code || q.out || q.opts.some(o => o.c)) {
+    return 'سبب الخطأ: اختيارك لا يحقق المطلوب في السؤال. قارن ترتيب تنفيذ الأوامر وشروط if/else وطريقة استخدام console.log في اختيارك مع الإجابة الصحيحة؛ اختلاف هذه الأجزاء يغيّر الناتج أو يجعل الكود غير صالح.';
+  }
+  return 'سبب الخطأ: الاختيار الذي حددته لا يطابق المعلومة أو النتيجة المطلوبة في السؤال. راجع الفرق بين اختيارك والإجابة الصحيحة، وحدد الكلمة أو القيمة التي غيّرت المعنى.';
+}
+
 /* ---------- result ---------- */
-function showResult(){
+function showResult(autoSubmitted=false){
   quizEl.classList.add('hidden');
   resEl.classList.remove('hidden');
   const total = queue.length;
@@ -490,7 +526,7 @@ function showResult(){
   if (pct >= 90) msg = 'Excellent work';
   else if (pct >= 75) msg = 'Great job';
   else if (pct >= 50) msg = 'Good start';
-  $('#msg').textContent = msg;
+  $('#msg').textContent = autoSubmitted ? 'Time is up — exam submitted automatically' : msg;
   $('#chipOk').textContent = '✓ ' + score + ' correct';
   $('#chipBad').textContent = '✕ ' + (total - score) + ' wrong';
 
@@ -516,10 +552,15 @@ function showResult(){
       right.className = 'rline good';
       const cv = optText(m.q.opts[m.q.a]);
   right.innerHTML = 'Correct:' + (cv.includes('\n') ? '<br>' : ' ') + '<b>' + esc(shorten(cv, 150)) + '</b>';
-      d.append(rq, yours, right);
+      const why = document.createElement('div');
+      why.className = 'rline';
+      why.textContent = m.note || buildWrongNote(m.q, m.picked);
+      d.append(rq, yours, right, why);
       rv.appendChild(d);
     });
   }
+  const unanswered = answersLog.filter(a => a.selectedAnswer === 'Not answered').length;
+  if (unanswered) { const note = document.createElement('div'); note.className = 'ritem'; note.textContent = unanswered + ' question(s) were left unanswered.'; rv.appendChild(note); }
   $('#reviewWrap').classList.toggle('hidden', false);
   $('#againBtn').textContent = 'Try this again';
   window.scrollTo(0,0);
@@ -566,7 +607,7 @@ function shorten(s, n){ return s.length > n ? s.slice(0, n - 1) + '…' : s; }
 function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
 function toHome(){
-  clearTimeout(timer);
+  clearInterval(timer);
   quizEl.classList.add('hidden'); resEl.classList.add('hidden');
   homeEl.classList.remove('hidden');
   window.scrollTo(0,0);
@@ -584,7 +625,10 @@ $('#studentForm').addEventListener('submit', (event) => {
 });
 
 $('#startAll').addEventListener('click', () => start('all'));
-$('#backBtn').addEventListener('click', toHome);
+$('#backBtn').addEventListener('click', previous);
+$('#prevQuestionBtn').addEventListener('click', previous);
+$('#nextBtn').addEventListener('click', next);
+$('#submitExamBtn').addEventListener('click', () => finishExam(false));
 $('#againBtn').addEventListener('click', () => start(lastMode));
 $('#menuBtn').addEventListener('click', toHome);
 buildHome();
